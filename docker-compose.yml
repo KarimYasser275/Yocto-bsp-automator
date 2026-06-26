@@ -1,0 +1,21 @@
+services:
+  ybsp:
+    build:
+      context: .
+      args:
+        YOCTO_RELEASE: scarthgap
+    image: ybsp:latest
+    stdin_open: true
+    tty: true
+    environment:
+      - HOST_UID=${UID:-1000}
+      - HOST_GID=${GID:-1000}
+    volumes:
+      - ./workspace:/workspace
+      - ./output:/output
+      - ybsp-downloads:/yocto/downloads
+      - ybsp-sstate:/yocto/sstate-cache
+
+volumes:
+  ybsp-downloads:
+  ybsp-sstate:
