@@ -16,6 +16,7 @@ This guide uses the `ybsp` tool as a hands-on framework to teach you Yocto, BSP 
 8. [The Embedded Linux Boot Process](#8-the-embedded-linux-boot-process)
 9. [Key Concepts Glossary](#9-key-concepts-glossary)
 10. [Next Steps for Learning](#10-next-steps-for-learning)
+11. [Creating a Custom Layer](#11-creating-a-custom-layer)
 
 ---
 
@@ -585,3 +586,400 @@ The BSP you build with this tool produces components for stages 2-6.
 ### Recommended Book
 
 **"Embedded Linux Systems with the Yocto Project"** by Rudolf Streif — covers everything from basic builds to custom BSP creation.
+
+---
+
+## 11. Creating a Custom Layer
+
+This section walks you through creating your own Yocto layer from scratch — the correct way to add custom applications, services, and configuration to your image. Everything you customize should live in your own layer, never in Poky core or third-party BSP layers.
+
+### Why a Custom Layer?
+
+You should **never modify** Poky or vendor layers directly. If you do:
+- You can't cleanly update them (`git pull` creates merge conflicts)
+- You lose track of what you've changed
+- Your changes can't be shared or version-controlled independently
+
+Instead, you create a **custom layer** (e.g., `meta-myproject`) where all your modifications live. This layer can:
+- Add new software (your own applications and scripts)
+- Modify existing recipes (add patches, change config options)
+- Define custom images
+- Add systemd services, config files, and init scripts
+
+### Layer Directory Structure
+
+A minimal layer looks like this:
+
+```
+meta-myproject/
+├── conf/
+│   └── layer.conf                     ← Required: layer metadata
+├── recipes-apps/
+│   └── hello-world/
+│       ├── hello-world_1.0.bb         ← Recipe for your app
+│       └── files/
+│           └── hello-world.c          ← Source code
+├── recipes-core/
+│   └── images/
+│       └── my-custom-image.bb         ← Custom image recipe
+└── README.md                          ← Documentation (optional but good practice)
+```
+
+Conventions:
+- Layer name starts with `meta-`
+- Recipes are grouped under `recipes-<category>/` directories
+- Source files, patches, and config files go in a `files/` subdirectory next to the recipe
+
+### Step-by-Step: Creating the Layer
+
+#### Step 1: Create the Directory Skeleton
+
+```bash
+# If you're inside the ybsp Docker container:
+mkdir -p /yocto/layers/meta-myproject/conf
+mkdir -p /yocto/layers/meta-myproject/recipes-apps/hello-world/files
+mkdir -p /yocto/layers/meta-myproject/recipes-core/images
+```
+
+Or if you prefer to create it in your workspace and let the volume mapping handle it:
+```bash
+mkdir -p workspace/layers/meta-myproject/conf
+mkdir -p workspace/layers/meta-myproject/recipes-apps/hello-world/files
+mkdir -p workspace/layers/meta-myproject/recipes-core/images
+```
+
+#### Step 2: Write `layer.conf`
+
+This is the **only required file** — it tells Bitbake your layer exists and how to find your recipes.
+
+Create `meta-myproject/conf/layer.conf`:
+
+```bitbake
+# Layer configuration for meta-myproject
+
+# Where to find recipes — searches all recipes-*/ directories recursively
+BBPATH .= ":${LAYERDIR}"
+BBFILES += "${LAYERDIR}/recipes-*/*/*.bb ${LAYERDIR}/recipes-*/*/*.bbappend"
+
+# Unique identifier for this layer (used in BBFILE_COLLECTIONS)
+BBFILE_COLLECTIONS += "myproject"
+
+# Map collection name to the file patterns above
+BBFILE_PATTERN_myproject = "^${LAYERDIR}/"
+
+# Priority: higher number = higher priority when recipes conflict
+# Core meta = 5, BSP layers = 6-7, your layer should be higher
+BBFILE_PRIORITY_myproject = "8"
+
+# Which Yocto releases this layer is compatible with
+LAYERCOMPAT_myproject = "scarthgap nanbield kirkstone"
+
+# Dependencies: which other layers must be present for this layer to work
+LAYERDEPENDS_myproject = "core"
+
+# Layer version (increment when making significant changes)
+LAYERSERIES_COMPAT_myproject = "scarthgap"
+```
+
+**Key fields explained:**
+
+| Field | What It Does |
+|-------|--------------|
+| `BBPATH` | Adds this layer's root to Bitbake's search path |
+| `BBFILES` | Glob patterns telling Bitbake where your `.bb` and `.bbappend` files live |
+| `BBFILE_COLLECTIONS` | Registers a unique name for your layer |
+| `BBFILE_PRIORITY_*` | Tie-breaker when two layers provide the same recipe. Higher wins. |
+| `LAYERCOMPAT_*` | Declares which Yocto releases your layer supports |
+| `LAYERDEPENDS_*` | Lists layers that must be loaded before yours |
+
+> **Common mistake:** The collection name (here `myproject`) must be consistent across all `BBFILE_*` and `LAYER*` variables. A typo in one of them will silently break your layer.
+
+#### Step 3: Write a Recipe — Hello World Application
+
+Create `meta-myproject/recipes-apps/hello-world/files/hello-world.c`:
+
+```c
+#include <stdio.h>
+
+int main(void) {
+    printf("Hello from my custom Yocto layer!\n");
+    return 0;
+}
+```
+
+Create `meta-myproject/recipes-apps/hello-world/hello-world_1.0.bb`:
+
+```bitbake
+# Recipe for the hello-world application
+
+SUMMARY = "Hello World custom application"
+DESCRIPTION = "A simple C program to verify the custom layer is working"
+
+# Every recipe MUST declare a license
+LICENSE = "MIT"
+# Checksum of the license file — use CLOSED for proprietary code during development
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+# Where to find source files — file:// means "look in the files/ directory"
+SRC_URI = "file://hello-world.c"
+
+# Source directory — where the fetched files land
+S = "${WORKDIR}"
+
+# Compile step: cross-compile our C file
+# ${CC} is the cross-compiler (e.g., arm-poky-linux-gnueabi-gcc)
+# ${CFLAGS} and ${LDFLAGS} are set by Yocto for the target architecture
+do_compile() {
+    ${CC} ${CFLAGS} ${LDFLAGS} -o hello-world hello-world.c
+}
+
+# Install step: put the binary into the staging directory
+# ${D} is the destination root (staging directory for packaging)
+# ${bindir} = /usr/bin on the target
+do_install() {
+    install -d ${D}${bindir}
+    install -m 0755 hello-world ${D}${bindir}/hello-world
+}
+```
+
+**Recipe naming convention:** The filename `hello-world_1.0.bb` follows the pattern `<name>_<version>.bb`. Bitbake derives the `PN` (package name) and `PV` (package version) from this filename.
+
+#### Step 4: Write a Custom Image Recipe (Optional)
+
+Instead of using `:append` in `local.conf` to add packages, you can define your own image recipe that extends a base image.
+
+Create `meta-myproject/recipes-core/images/my-custom-image.bb`:
+
+```bitbake
+# Custom image definition
+
+SUMMARY = "My custom embedded Linux image"
+DESCRIPTION = "Based on core-image-base with project-specific packages"
+
+# Inherit from the base image — pulls in all its packages and configuration
+inherit core-image
+
+# Start with everything from core-image-base
+IMAGE_FEATURES += "ssh-server-openssh"
+
+# Debug features (remove for production!)
+EXTRA_IMAGE_FEATURES += "debug-tweaks"
+
+# Your custom packages
+IMAGE_INSTALL += "\
+    hello-world \
+    nano \
+    htop \
+    curl \
+"
+```
+
+Now you can build with `bitbake my-custom-image` instead of appending packages to `local.conf`.
+
+### Adding a Systemd Service
+
+Most embedded systems need applications that start automatically at boot. Here's how to create a recipe that includes a systemd service.
+
+Create the directory structure:
+```
+meta-myproject/recipes-apps/my-daemon/
+├── my-daemon_1.0.bb
+└── files/
+    ├── my-daemon.sh
+    └── my-daemon.service
+```
+
+**The service script** — `files/my-daemon.sh`:
+```bash
+#!/bin/sh
+while true; do
+    echo "$(date): my-daemon is running" >> /var/log/my-daemon.log
+    sleep 60
+done
+```
+
+**The systemd unit** — `files/my-daemon.service`:
+```ini
+[Unit]
+Description=My Custom Daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/my-daemon.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**The recipe** — `my-daemon_1.0.bb`:
+```bitbake
+SUMMARY = "My custom daemon service"
+LICENSE = "MIT"
+LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
+
+SRC_URI = " \
+    file://my-daemon.sh \
+    file://my-daemon.service \
+"
+
+S = "${WORKDIR}"
+
+# Inherit the systemd class — handles service installation and enablement
+inherit systemd
+
+# Tell the systemd class which services to enable
+SYSTEMD_SERVICE:${PN} = "my-daemon.service"
+
+# Automatically start the service on boot
+SYSTEMD_AUTO_ENABLE = "enable"
+
+do_install() {
+    # Install the script
+    install -d ${D}${bindir}
+    install -m 0755 ${WORKDIR}/my-daemon.sh ${D}${bindir}/my-daemon.sh
+
+    # Install the systemd unit file
+    install -d ${D}${systemd_system_unitdir}
+    install -m 0644 ${WORKDIR}/my-daemon.service ${D}${systemd_system_unitdir}/my-daemon.service
+}
+```
+
+### Modifying Existing Recipes with `.bbappend`
+
+Sometimes you don't need a new recipe — you want to modify an *existing* one. That's what `.bbappend` files are for. They "append" to a recipe from another layer without touching the original.
+
+**Example: Adding a custom config file to OpenSSH**
+
+```
+meta-myproject/recipes-connectivity/openssh/
+├── openssh_%.bbappend           ← The % is a wildcard matching any version
+└── files/
+    └── sshd_config              ← Your custom SSH configuration
+```
+
+`openssh_%.bbappend`:
+```bitbake
+# Append to the openssh recipe from the core layer
+
+# Add our custom config to the list of source files
+FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+SRC_URI += "file://sshd_config"
+
+# Override the installed config
+do_install:append() {
+    install -m 0644 ${WORKDIR}/sshd_config ${D}${sysconfdir}/ssh/sshd_config
+}
+```
+
+**Key points:**
+- `FILESEXTRAPATHS:prepend` tells Bitbake to look in *your* `files/` directory before the original recipe's
+- The `%` wildcard in the filename matches any version, so your append works even when the base recipe is updated
+- `:append` on a task adds your code *after* the original task runs
+
+### Integrating the Layer with the ybsp Tool
+
+Once your layer is ready, you need to register it so Bitbake knows about it.
+
+#### Method 1: Manual (add to `bblayers.conf`)
+
+Add the layer path to your `bblayers.conf`:
+```bitbake
+BBLAYERS ?= " \
+    /yocto/poky/meta \
+    /yocto/poky/meta-poky \
+    /yocto/poky/meta-yocto-bsp \
+    /yocto/layers/meta-myproject \
+"
+```
+
+#### Method 2: Using `bitbake-layers` (recommended for verification)
+
+```bash
+source /yocto/poky/oe-init-build-env /yocto/build
+bitbake-layers add-layer /yocto/layers/meta-myproject
+```
+
+This command validates the layer before adding it and will report errors if:
+- `layer.conf` is missing or malformed
+- Required layer dependencies are not met
+- The layer is incompatible with the current Yocto release
+
+You can verify the layer is recognized:
+```bash
+bitbake-layers show-layers
+```
+
+Expected output:
+```
+layer                 path                                      priority
+==========================================================================
+meta                  /yocto/poky/meta                          5
+meta-poky             /yocto/poky/meta-poky                     5
+meta-yocto-bsp        /yocto/poky/meta-yocto-bsp                5
+myproject             /yocto/layers/meta-myproject              8
+```
+
+#### Method 3: With the ybsp Wizard
+
+If your custom layer is hosted in a git repository, you can add it during **Step 3** of the wizard when prompted for extra layer URLs. If it's a local-only layer, place it in `/yocto/layers/` inside the container and add it manually to `bblayers.conf`.
+
+### Building and Testing
+
+After adding your layer:
+
+```bash
+# Verify Bitbake can parse your recipe
+bitbake -s | grep hello-world
+
+# Build just your recipe (fast iteration)
+bitbake hello-world
+
+# Build the full image with your recipe included
+# (make sure hello-world is in IMAGE_INSTALL or your custom image)
+bitbake my-custom-image
+```
+
+To inspect what your recipe produced:
+```bash
+# See the work directory for your recipe
+ls /yocto/build/tmp/work/*/hello-world/1.0-r0/
+
+# Check the installed files in the package staging area
+ls /yocto/build/tmp/work/*/hello-world/1.0-r0/image/
+```
+
+### Best Practices
+
+| Practice | Why |
+|----------|-----|
+| **One layer per project** | Keeps your customizations isolated and version-controllable |
+| **Never modify Poky or BSP layers** | Use `.bbappend` to modify recipes from other layers |
+| **Use `FILESEXTRAPATHS:prepend`** | Not `:append` — you want your files found *first* |
+| **Pin `LAYERSERIES_COMPAT`** | Explicitly declare which Yocto releases your layer supports |
+| **Use `inherit` wisely** | Classes like `systemd`, `cmake`, `autotools` save you from writing boilerplate |
+| **Test recipes individually** | Run `bitbake <recipe>` before building the whole image |
+| **Check with `bitbake-layers`** | Use `show-layers`, `show-recipes`, and `show-appends` to debug |
+
+### Common Pitfalls
+
+1. **Wrong `BBFILE_COLLECTIONS` name** — If the collection name in `layer.conf` doesn't match across all variables (`BBFILE_PATTERN_*`, `BBFILE_PRIORITY_*`, `LAYERCOMPAT_*`), the layer silently fails.
+
+2. **Missing leading space in `:append`** — This is the #1 Yocto bug:
+   ```bitbake
+   # WRONG — values get concatenated without a space
+   IMAGE_INSTALL:append = "hello-world"
+
+   # CORRECT — note the leading space
+   IMAGE_INSTALL:append = " hello-world"
+   ```
+
+3. **Recipe not in `IMAGE_INSTALL`** — Building a recipe (`bitbake hello-world`) does *not* add it to the image. You must explicitly include it in `IMAGE_INSTALL` or in a custom image recipe.
+
+4. **`FILESEXTRAPATHS` using `:append` instead of `:prepend`** — If you append, original files are found first and your overrides are ignored.
+
+5. **Forgetting `inherit systemd`** — If you install a `.service` file but don't inherit the `systemd` class, the service won't be enabled or managed.
+
+6. **`SRC_URI` checksum mismatch** — If you modify a source file, the checksum cached by Bitbake becomes stale. Run `bitbake -c cleansstate <recipe>` to reset.
