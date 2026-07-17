@@ -132,7 +132,8 @@ step_2_machine_distro() {
     echo -e "    ${CYAN}4${RESET})  beaglebone-yocto     ${DIM}— BeagleBone Black (TI AM335x)${RESET}"
     echo -e "    ${CYAN}5${RESET})  raspberrypi4-64      ${DIM}— Raspberry Pi 4 (64-bit)${RESET}"
     echo -e "    ${CYAN}6${RESET})  raspberrypi3-64      ${DIM}— Raspberry Pi 3 (64-bit)${RESET}"
-    echo -e "    ${CYAN}7${RESET})  genericx86-64        ${DIM}— Generic x86-64 PC / Intel NUC${RESET}"
+    echo -e "    ${CYAN}7${RESET})  raspberrypi-zero-2w-64 ${DIM}— Raspberry Pi Zero 2W (64-bit)${RESET}"
+    echo -e "    ${CYAN}8${RESET})  genericx86-64        ${DIM}— Generic x86-64 PC / Intel NUC${RESET}"
     echo -e "    ${CYAN}c${RESET})  custom               ${DIM}— Enter a machine name manually${RESET}"
     echo ""
 
@@ -146,7 +147,8 @@ step_2_machine_distro() {
         4) MACHINE="beaglebone-yocto" ;;
         5) MACHINE="raspberrypi4-64" ;;
         6) MACHINE="raspberrypi3-64" ;;
-        7) MACHINE="genericx86-64" ;;
+        7) MACHINE="raspberrypi-zero-2w-64" ;;
+        8) MACHINE="genericx86-64" ;;
         c|C)
             prompt MACHINE "  Enter machine name" ""
             ;;
